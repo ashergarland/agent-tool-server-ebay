@@ -164,6 +164,31 @@ describe('tool input validation', () => {
     ).resolves.toBeDefined();
   });
 
+  it.each([
+    { description: 'empty', postalCode: '' },
+    { description: 'whitespace-only', postalCode: ' \t ' },
+  ])('rejects $description postal codes before invoking the provider', async ({ postalCode }) => {
+    const { provider, services } = buildServices();
+    for (const [tool, input] of [
+      ['ebay_get_listing', { item: '407111131587' }],
+      ['ebay_get_item_group', { itemGroup: '142373490668' }],
+      ['ebay_search_listings', { query: 'ps2' }],
+    ] as const) {
+      await expect(
+        registry.invoke(
+          tool,
+          { ...input, deliveryCountry: 'US', deliveryPostalCode: postalCode },
+          services,
+          context,
+        ),
+      ).rejects.toMatchObject({
+        code: 'bad_request',
+        details: { issues: [expect.objectContaining({ path: 'deliveryPostalCode' })] },
+      });
+    }
+    expect(provider.calls).toHaveLength(0);
+  });
+
   it('rejects a search limit beyond the schema maximum', async () => {
     const { services } = buildServices();
     await expect(

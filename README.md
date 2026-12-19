@@ -94,10 +94,11 @@ and contains no credentials.
 and `deliveryPostalCode`, fall back to `EBAY_DELIVERY_COUNTRY` / `EBAY_DELIVERY_POSTAL_CODE`, and
 send the destination to eBay as buyer context, so search rows and item detail are normalized from
 the same destination and do not contradict each other. A postal code without a country is rejected
-at the tool-schema boundary, because eBay cannot resolve one without the other. Search rows are
-still thinner than item detail and search never enriches its own rows from item detail: when a row
-reports `shippingCostKnown: false`, make an explicit `ebay_get_listing` follow-up for the
-authoritative shipping data.
+at the tool-schema boundary, because eBay cannot resolve one without the other. Postal codes are
+trimmed without changing internal spaces; omit the field rather than supplying a blank value.
+Search rows are still thinner than item detail and search never enriches its own rows from item
+detail: when a row reports `shippingCostKnown: false`, make an explicit `ebay_get_listing` follow-up
+for the authoritative shipping data.
 
 ### Provider limitations and approval
 

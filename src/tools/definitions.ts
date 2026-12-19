@@ -97,8 +97,13 @@ const countryCode = z
 
 const postalCodeInput = z
   .string()
+  .trim()
+  .regex(/\S/, 'must not be blank')
   .max(20)
-  .describe('Buyer postal code; improves shipping-cost accuracy. Requires deliveryCountry.');
+  .describe(
+    'Buyer postal code; improves shipping-cost accuracy. Requires deliveryCountry. ' +
+      'Surrounding whitespace is trimmed. Omit this field rather than leaving it blank.',
+  );
 
 /** Buyer destination inputs, shared by every tool that reads shipping data. */
 const destinationInputShape = {

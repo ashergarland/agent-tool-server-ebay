@@ -4,6 +4,9 @@ import { buildEndUserContext, EbayRestClient } from '../../src/provider/ebay/res
 import { EbayTokenProvider } from '../../src/provider/ebay/oauth.js';
 import { isRetryableStatus, mapEbayHttpError } from '../../src/provider/ebay/errors.js';
 import { isItemGroupError, type ItemGroupError } from '../../src/errors.js';
+import { createServices } from '../../src/services/index.js';
+import { createToolRegistry } from '../../src/tools/registry.js';
+import { createLogger } from '../../src/util/logger.js';
 import {
   createFakeFetch,
   ebayErrorBody,
@@ -111,6 +114,64 @@ describe('EbayRestClient — request construction', () => {
 });
 
 describe('BrowseApiProvider — buyer destination', () => {
+  it.each([
+    {
+      description: 'an omitted postal code',
+      destination: { deliveryCountry: 'GB' },
+      expectedHeader: 'contextualLocation=country%3DGB',
+      requiresLocation: true,
+      classification: 'SHIPPING_COST_REQUIRES_LOCATION',
+    },
+    {
+      description: 'a padded postal code with an internal space',
+      destination: { deliveryCountry: 'GB', deliveryPostalCode: '  SW1A 1AA  ' },
+      expectedHeader: 'contextualLocation=country%3DGB%2Czip%3DSW1A%201AA',
+      requiresLocation: false,
+      classification: 'SHIPPING_COST_UNKNOWN',
+    },
+  ])(
+    'uses the same destination for the request and the quote status with $description',
+    async ({ destination, expectedHeader, requiresLocation, classification }) => {
+      const config = testConfig({
+        EBAY_DELIVERY_COUNTRY: 'US',
+        EBAY_DELIVERY_POSTAL_CODE: '19406',
+      });
+      const fetch = createFakeFetch([
+        tokenResponse(),
+        {
+          body: {
+            itemId: 'v1|407111131587|0',
+            shippingOptions: [{ shippingCostType: 'CALCULATED' }],
+          },
+        },
+      ]);
+      const provider = createEbayProvider(config, { fetchImpl: fetch.fetchImpl });
+      const services = createServices(config, provider, createLogger(config));
+
+      const result = await createToolRegistry().invoke(
+        'ebay_get_listing',
+        { item: 'v1|407111131587|0', ...destination },
+        services,
+        { requestId: 'test', principal: 'test' },
+      );
+
+      expect(browseRequests(fetch)[0]?.headers['x-ebay-c-enduserctx']).toBe(expectedHeader);
+      expect(result).toMatchObject({
+        kind: 'listing',
+        listing: {
+          shippingAvailable: true,
+          shippingCostKnown: false,
+          shippingCostRequiresLocation: requiresLocation,
+          fulfillmentDiagnostics: {
+            destinationCountrySupplied: true,
+            destinationPostalCodeSupplied: !requiresLocation,
+            classification,
+          },
+        },
+      });
+    },
+  );
+
   it('passes the destination to getItem and reports the shipped cost, not pickup', async () => {
     const { client, fetch } = buildClient([
       {
