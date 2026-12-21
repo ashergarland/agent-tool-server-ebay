@@ -3,7 +3,6 @@ import type { Logger } from 'pino';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { createApplication } from '../../src/app.js';
 import { createMcpServer } from '../../src/mcp/server.js';
 import { createServices } from '../../src/services/index.js';
@@ -40,7 +39,7 @@ const connectHttp = async () => {
     requestInit: { headers: { 'x-api-key': API_KEY } },
   });
   const client = new Client({ name: 'http-test-client', version: '1.0.0' });
-  await client.connect(transport as unknown as Transport);
+  await client.connect(transport);
   return { app, client, transport };
 };
 

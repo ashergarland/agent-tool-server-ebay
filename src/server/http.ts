@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import type { Logger } from 'pino';
 import {
@@ -239,7 +238,7 @@ export const createHttpServer = (deps: HttpServerDeps): HttpServer => {
     });
 
     try {
-      await server.connect(transport as unknown as Transport);
+      await server.connect(transport);
       reply.hijack();
       await transport.handleRequest(request.raw, reply.raw, request.body);
     } catch (error) {
