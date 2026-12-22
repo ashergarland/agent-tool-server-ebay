@@ -296,3 +296,158 @@ describe('fulfillment review corrections', () => {
     expect(countryOnly.diagnostics.classification).toBe('SHIPPING_COST_REQUIRES_LOCATION');
   });
 });
+
+describe('pickup classification requires explicit pickup evidence', () => {
+  const gbp = (value: number) => ({ value, currency: 'GBP' });
+  const gbpRaw = (value: string) => ({ value, currency: 'GBP' });
+  const gbOptions = { marketplaceId: 'EBAY_GB', nowMs: NOW } as const;
+
+  // Synthetic counterexample, not a claim that eBay returns this code: a priced shipped service
+  // whose name merely contains "Collect" must not be read as local pickup.
+  const COLLECT_NAMED_SHIPPING = 'UK_CollectDropAtStoreDeliveryToDoor';
+
+  it('keeps a priced shipped service whose code merely contains "Collect"', () => {
+    const listing = normaliseListing(
+      {
+        itemId: 'v1|1|0',
+        price: gbpRaw('10.00'),
+        shippingOptions: [
+          {
+            shippingServiceCode: COLLECT_NAMED_SHIPPING,
+            shippingCostType: 'FIXED',
+            shippingCost: gbpRaw('2.99'),
+          },
+        ],
+      },
+      gbOptions,
+    );
+
+    expect(listing.fulfillmentOptions).toEqual([
+      expect.objectContaining({
+        type: 'SHIPPING',
+        available: true,
+        serviceCode: COLLECT_NAMED_SHIPPING,
+      }),
+    ]);
+    expect(listing.shippingAvailable).toBe(true);
+    expect(listing.localPickupAvailable).toBe(false);
+    expect(listing.localPickupOnly).toBe(false);
+    expect(listing.shippingCost).toEqual(gbp(2.99));
+    expect(listing.lowestShippingCost).toEqual(gbp(2.99));
+    expect(listing.estimatedDeliveredTotal).toEqual(gbp(12.99));
+    expect(listing.fulfillmentDiagnostics.classification).toBe('SHIPPING_COST_KNOWN');
+  });
+
+  it('keeps that shipped service alongside genuine free collection in person', () => {
+    const listing = normaliseListing(
+      {
+        itemId: 'v1|1|0',
+        price: gbpRaw('10.00'),
+        shippingOptions: [
+          { shippingServiceCode: 'UK_CollectInPerson', shippingCost: gbpRaw('0.00') },
+          { shippingServiceCode: COLLECT_NAMED_SHIPPING, shippingCost: gbpRaw('2.99') },
+        ],
+      },
+      gbOptions,
+    );
+
+    expect(listing.fulfillmentOptions.map((option) => option.type).sort()).toEqual([
+      'LOCAL_PICKUP',
+      'SHIPPING',
+    ]);
+    expect(listing.localPickupAvailable).toBe(true);
+    expect(listing.localPickupOnly).toBe(false);
+    expect(listing.shippingCost).toEqual(gbp(2.99));
+    expect(listing.estimatedDeliveredTotal).toEqual(gbp(12.99));
+  });
+
+  it.each(['Collection', 'Collect', 'RecollectExpress', 'Collectors Courier'])(
+    'treats ambiguous "%s" service evidence as shipping, not pickup',
+    (name) => {
+      const result = normaliseFulfillment(
+        { shippingOptions: [{ type: name, shippingCost: { value: '7.00', currency: 'USD' } }] },
+        { currency: 'USD' },
+      );
+
+      expect(result.shippingAvailable).toBe(true);
+      expect(result.localPickupAvailable).toBe(false);
+      expect(result.localPickupOnly).toBe(false);
+      expect(result.shippingCost).toEqual(usd(7));
+    },
+  );
+
+  it('treats a quote with no service evidence as shipping, never as pickup', () => {
+    const priced = normaliseFulfillment(
+      { shippingOptions: [{ shippingCost: { value: '3.00', currency: 'USD' } }] },
+      { currency: 'USD' },
+    );
+    expect(priced.fulfillmentOptions).toEqual([
+      expect.objectContaining({ type: 'SHIPPING', shippingCost: usd(3) }),
+    ]);
+    expect(priced.localPickupAvailable).toBe(false);
+
+    const zero = normaliseFulfillment(
+      { shippingOptions: [{ shippingCost: { value: '0.00', currency: 'USD' } }] },
+      { currency: 'USD' },
+    );
+    expect(zero.fulfillmentOptions).toEqual([
+      expect.objectContaining({ type: 'SHIPPING', shippingCost: usd(0) }),
+    ]);
+    expect(zero.localPickupAvailable).toBe(false);
+
+    const unpriced = normaliseFulfillment(
+      { shippingOptions: [{ shippingCostType: 'CALCULATED' }] },
+      { currency: 'USD' },
+    );
+    expect(unpriced.shippingAvailable).toBe(true);
+    expect(unpriced.shippingCostKnown).toBe(false);
+    expect(unpriced.shippingCostRequiresLocation).toBe(true);
+    expect(unpriced.localPickupAvailable).toBe(false);
+  });
+
+  it.each([
+    ['type', 'Local Pickup'],
+    ['type', 'Local pickup'],
+    ['shippingServiceCode', 'LocalPickup'],
+    ['type', 'Pick-up'],
+    ['type', 'Pick up'],
+    ['shippingServiceCode', 'PICKUP'],
+    ['shippingServiceCode', 'UK_CollectInPerson'],
+    ['type', 'Collection in person'],
+    ['type', 'Click & Collect'],
+    ['shippingServiceCode', 'ClickAndCollect'],
+  ])('still recognises %s "%s" as local pickup beside paid shipping', (field, value) => {
+    const listing = normaliseListing(
+      {
+        itemId: 'v1|1|0',
+        price: { value: '2.22', currency: 'USD' },
+        shippingOptions: [
+          { [field]: value, shippingCost: { value: '0.00', currency: 'USD' } },
+          { type: 'USPS Ground Advantage', shippingCost: { value: '5.48', currency: 'USD' } },
+        ],
+      },
+      options,
+    );
+
+    expect(listing.fulfillmentDiagnostics.localPickupOptionCount).toBe(1);
+    expect(listing.fulfillmentDiagnostics.shippingOptionCount).toBe(1);
+    expect(listing.localPickupAvailable).toBe(true);
+    expect(listing.localPickupOnly).toBe(false);
+    expect(listing.shippingCost).toEqual(usd(5.48));
+    expect(listing.estimatedDeliveredTotal).toEqual(usd(7.7));
+  });
+
+  it.each(['SELLER_ARRANGED_LOCAL_PICKUP', 'IN_STORE_PICKUP', 'PICKUP_DROP_OFF'])(
+    'still recognises the %s delivery option as pickup',
+    (value) => {
+      const result = normaliseFulfillment(
+        { estimatedAvailabilities: [{ deliveryOptions: [value] }] },
+        { currency: 'USD' },
+      );
+
+      expect(result.localPickupAvailable).toBe(true);
+      expect(result.shippingAvailable).toBe(false);
+      expect(result.localPickupOnly).toBe(true);
+    },
+  );
+});

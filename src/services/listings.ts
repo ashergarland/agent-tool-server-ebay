@@ -174,14 +174,17 @@ export class ListingsService {
   /**
    * The destination to quote shipping for: whatever the caller asked for, else the deployment
    * default. A caller-supplied country without a postal code intentionally drops the default
-   * postal code, which belongs to a different place.
+   * postal code, which belongs to a different place. Country codes are upper-cased so every
+   * request, filter, and quote classification sees the same canonical value.
    */
   private resolveDestination(request: {
     readonly deliveryCountry?: string | undefined;
     readonly deliveryPostalCode?: string | undefined;
   }): { deliveryCountry: string | undefined; deliveryPostalCode: string | undefined } {
     return {
-      deliveryCountry: request.deliveryCountry ?? this.guardrails.defaultDeliveryCountry,
+      deliveryCountry: (
+        request.deliveryCountry ?? this.guardrails.defaultDeliveryCountry
+      )?.toUpperCase(),
       deliveryPostalCode:
         request.deliveryPostalCode ??
         (request.deliveryCountry === undefined

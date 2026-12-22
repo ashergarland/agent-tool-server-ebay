@@ -15,7 +15,7 @@ import type {
   SellerInfo,
   ShippingOption,
 } from '../types.js';
-import { normaliseFulfillment, type FulfillmentResult } from './fulfillment.js';
+import { isPickupEvidence, normaliseFulfillment, type FulfillmentResult } from './fulfillment.js';
 import { itemGroupIdFromHref, toBrowseItemId } from './urls.js';
 
 /**
@@ -30,8 +30,6 @@ const MAX_ADDITIONAL_IMAGES = 12;
 const MAX_ITEM_SPECIFICS = 60;
 const MAX_SHIPPING_OPTIONS = 10;
 const MAX_SHIP_TO_COUNTRIES = 40;
-
-const LOCAL_PICKUP_PATTERN = /pick\s*-?\s*up|pickup|collect(?:ion)?/i;
 
 type Json = Record<string, unknown>;
 
@@ -162,17 +160,17 @@ export const toShippingOption = (value: unknown): ShippingOption | undefined => 
   };
 };
 
+/** True when a normalised shipping option is really a local-pickup row. */
+export const isLocalPickupOption = (option: ShippingOption): boolean =>
+  [option.type, option.serviceCode, option.carrierCode, option.costType, option.fulfilledThrough]
+    .filter((value): value is string => value !== undefined)
+    .some((value) => isPickupEvidence(value));
+
 /**
  * The cheapest *known* shipping cost. Options with an unknown cost (eBay's `CALCULATED` type
  * without a buyer location) are ignored rather than treated as free, and local pickup rows are
  * excluded so that collecting in person never masquerades as free delivery.
  */
-/** True when a normalised shipping option is really a local-pickup row. */
-export const isLocalPickupOption = (option: ShippingOption): boolean =>
-  [option.type, option.serviceCode, option.carrierCode, option.costType, option.fulfilledThrough]
-    .filter((value): value is string => value !== undefined)
-    .some((value) => LOCAL_PICKUP_PATTERN.test(value));
-
 export const lowestShippingCost = (options: readonly ShippingOption[]): Money | undefined => {
   let lowest: Money | undefined;
   for (const option of options) {

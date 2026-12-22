@@ -61,7 +61,10 @@ A listing can offer shipped delivery and local pickup at the same time, so fulfi
 reported as a single either/or choice. Every listing, search row, and variation carries:
 
 - `fulfillmentOptions[]`, one entry per method eBay exposes, each typed `SHIPPING` or
-  `LOCAL_PICKUP` with its own cost, cost-known flag, and estimated delivery dates.
+  `LOCAL_PICKUP` with its own cost, cost-known flag, and estimated delivery dates. A method is
+  `LOCAL_PICKUP` only on explicit pickup evidence (for example `Local Pickup`, `IN_STORE_PICKUP`,
+  `Collection in person`, `Click & Collect`, or `pickupOptions`); a service name that merely
+  contains "collect" stays `SHIPPING`, and so does a priced quote with no service name.
 - `shippingAvailable`, `localPickupAvailable`, and `localPickupOnly`. `localPickupOnly` is true
   only when no shippable option exists for the requested destination.
 - `shippingCost` (the cheapest known _shipped_ cost — a $0 local pickup is never used here),
@@ -94,8 +97,9 @@ and contains no credentials.
 and `deliveryPostalCode`, fall back to `EBAY_DELIVERY_COUNTRY` / `EBAY_DELIVERY_POSTAL_CODE`, and
 send the destination to eBay as buyer context, so search rows and item detail are normalized from
 the same destination and do not contradict each other. A postal code without a country is rejected
-at the tool-schema boundary, because eBay cannot resolve one without the other. Postal codes are
-trimmed without changing internal spaces; omit the field rather than supplying a blank value.
+at the tool-schema boundary, because eBay cannot resolve one without the other. Country codes are
+accepted in any case and sent to eBay upper-cased. Postal codes are trimmed without changing
+internal spaces; omit the field rather than supplying a blank value.
 Search rows are still thinner than item detail and search never enriches its own rows from item
 detail: when a row reports `shippingCostKnown: false`, make an explicit `ebay_get_listing` follow-up
 for the authoritative shipping data.

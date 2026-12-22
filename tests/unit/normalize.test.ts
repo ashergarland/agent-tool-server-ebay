@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   addMoney,
+  isLocalPickupOption,
   lowestShippingCost,
   normaliseItemGroup,
   normaliseListing,
@@ -115,6 +116,20 @@ describe('shipping normalisation', () => {
 
   it('finds no cheapest option in an empty list', () => {
     expect(lowestShippingCost([])).toBeUndefined();
+  });
+
+  it('skips explicit pickup rows but not shipped services that merely mention "collect"', () => {
+    // The second service code is synthetic, not a claim about eBay's code list.
+    const { shippingOptions } = listing([
+      { shippingServiceCode: 'UK_CollectInPerson', shippingCost: { value: '0', currency: 'USD' } },
+      {
+        shippingServiceCode: 'UK_CollectDropAtStoreDeliveryToDoor',
+        shippingCost: { value: '2.99', currency: 'USD' },
+      },
+    ]);
+
+    expect(shippingOptions.map(isLocalPickupOption)).toEqual([true, false]);
+    expect(lowestShippingCost(shippingOptions)).toEqual({ value: 2.99, currency: 'USD' });
   });
 });
 

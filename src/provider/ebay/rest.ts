@@ -59,9 +59,11 @@ export const buildEndUserContext = (options: {
     parts.push(`affiliateCampaignId=${options.affiliateCampaignId}`);
   }
   if (options.deliveryCountry) {
+    // ISO 3166 codes are upper case; callers may supply either case.
+    const country = options.deliveryCountry.toUpperCase();
     const location = options.deliveryPostalCode
-      ? `country=${options.deliveryCountry},zip=${options.deliveryPostalCode}`
-      : `country=${options.deliveryCountry}`;
+      ? `country=${country},zip=${options.deliveryPostalCode}`
+      : `country=${country}`;
     parts.push(`contextualLocation=${encodeURIComponent(location)}`);
   }
   return parts.length > 0 ? parts.join(',') : undefined;

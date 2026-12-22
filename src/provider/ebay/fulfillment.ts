@@ -79,12 +79,29 @@ const SHIPPING_OPTION_PATHS: readonly (readonly string[])[] = [
   ['itemShipping', 'shippingOptions'],
 ];
 
-/** eBay spells pickup a dozen ways across fields; all of them contain "pick up" or "collect". */
-const PICKUP_PATTERN = /pick\s*-?\s*up|pickup|collect(?:ion)?|click\s*(?:and|&)\s*collect/i;
+/**
+ * Explicit local-pickup evidence. eBay spells pickup several ways across fields (`Local Pickup`,
+ * `LocalPickup`, `IN_STORE_PICKUP`, `UK_CollectInPerson`, `Click & Collect`), so values are split
+ * into lower-case words before matching whole phrases. A bare "collect" is deliberately not
+ * evidence: a shipped service name can contain it, and misreading one as pickup would hide its
+ * price and report the listing as pickup-only. Rows without explicit evidence stay shipping.
+ */
+const PICKUP_PHRASE = /\b(?:pick ?up|collect(?:ion)? in person|click (?:and )?collect)\b/;
 const SHIP_TO_HOME_PATTERN = /ship_to_home|ship to home|shipping|delivery/i;
 
-const isPickupText = (value: string | undefined): boolean =>
-  value !== undefined && PICKUP_PATTERN.test(value);
+/** `UK_CollectInPerson` -> `uk collect in person`; `Click & Collect` -> `click and collect`. */
+const serviceWords = (value: string): string =>
+  value
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/([A-Z])([A-Z][a-z])/g, '$1 $2')
+    .toLowerCase()
+    .replace(/&/g, ' and ')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+
+/** True when a service name, code or delivery-option value explicitly names local pickup. */
+export const isPickupEvidence = (value: string | undefined): boolean =>
+  value !== undefined && PICKUP_PHRASE.test(serviceWords(value));
 
 /** Reads a nested value by path without throwing on any missing or oddly typed segment. */
 const readPath = (root: Json, path: readonly string[]): unknown => {
@@ -133,7 +150,7 @@ const isPickupQuote = (raw: Json): boolean =>
     str(raw['shippingCostType']),
     str(raw['fulfilledThrough']),
     str(raw['shippingServiceName']),
-  ].some(isPickupText);
+  ].some(isPickupEvidence);
 
 /** Collects every shipping-quote-shaped object found anywhere in the known containers. */
 const collectQuotes = (item: Json): readonly RawQuote[] => {
@@ -206,7 +223,7 @@ const deliveryOptionEnums = (item: Json): readonly string[] => {
 const hasPickupOptions = (item: Json): boolean =>
   asArray(item['pickupOptions']).some((entry) => {
     const option = asObject(entry);
-    if (!option) return isPickupText(str(entry));
+    if (!option) return isPickupEvidence(str(entry));
     return true;
   });
 
@@ -362,7 +379,7 @@ export const normaliseFulfillment = (
   }
 
   // Pickup can also be declared without any quote row at all.
-  const pickupFromEnums = enums.some(isPickupText);
+  const pickupFromEnums = enums.some(isPickupEvidence);
   if (pickup.length === 0 && (pickupFromEnums || pickupOptionsPresent)) {
     pickup.push({
       type: 'LOCAL_PICKUP',
@@ -375,7 +392,7 @@ export const normaliseFulfillment = (
   }
 
   const shipToHomeDeclared = enums.some(
-    (value) => !isPickupText(value) && SHIP_TO_HOME_PATTERN.test(value),
+    (value) => !isPickupEvidence(value) && SHIP_TO_HOME_PATTERN.test(value),
   );
 
   // Shipping declared by `deliveryOptions` but not quoted: shippable, price simply not returned.
