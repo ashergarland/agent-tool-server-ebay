@@ -4,6 +4,9 @@ import { buildEndUserContext, EbayRestClient } from '../../src/provider/ebay/res
 import { EbayTokenProvider } from '../../src/provider/ebay/oauth.js';
 import { isRetryableStatus, mapEbayHttpError } from '../../src/provider/ebay/errors.js';
 import { isItemGroupError, type ItemGroupError } from '../../src/errors.js';
+import { createServices } from '../../src/services/index.js';
+import { createToolRegistry } from '../../src/tools/registry.js';
+import { createLogger } from '../../src/util/logger.js';
 import {
   createFakeFetch,
   ebayErrorBody,
@@ -89,6 +92,227 @@ describe('EbayRestClient — request construction', () => {
       'contextualLocation=country%3DUS%2Czip%3D19406',
     );
   });
+
+  it('prefers a per-request buyer destination over the configured default', async () => {
+    const { client, fetch } = buildClient([{ status: 200, body: {} }], {
+      deliveryCountry: 'US',
+      deliveryPostalCode: '19406',
+      affiliateCampaignId: '1234567890',
+    });
+
+    await client.get('/buy/browse/v1/item/x', {
+      marketplaceId: 'EBAY_GB',
+      context: 'getListing',
+      deliveryCountry: 'GB',
+      deliveryPostalCode: 'SW1A1AA',
+    });
+
+    expect(browseRequests(fetch)[0]?.headers['x-ebay-c-enduserctx']).toBe(
+      'affiliateCampaignId=1234567890,contextualLocation=country%3DGB%2Czip%3DSW1A1AA',
+    );
+  });
+});
+
+describe('BrowseApiProvider — buyer destination', () => {
+  it.each([
+    {
+      description: 'an omitted postal code',
+      destination: { deliveryCountry: 'GB' },
+      expectedHeader: 'contextualLocation=country%3DGB',
+      requiresLocation: true,
+      classification: 'SHIPPING_COST_REQUIRES_LOCATION',
+    },
+    {
+      description: 'a padded postal code with an internal space',
+      destination: { deliveryCountry: 'GB', deliveryPostalCode: '  SW1A 1AA  ' },
+      expectedHeader: 'contextualLocation=country%3DGB%2Czip%3DSW1A%201AA',
+      requiresLocation: false,
+      classification: 'SHIPPING_COST_UNKNOWN',
+    },
+  ])(
+    'uses the same destination for the request and the quote status with $description',
+    async ({ destination, expectedHeader, requiresLocation, classification }) => {
+      const config = testConfig({
+        EBAY_DELIVERY_COUNTRY: 'US',
+        EBAY_DELIVERY_POSTAL_CODE: '19406',
+      });
+      const fetch = createFakeFetch([
+        tokenResponse(),
+        {
+          body: {
+            itemId: 'v1|407111131587|0',
+            shippingOptions: [{ shippingCostType: 'CALCULATED' }],
+          },
+        },
+      ]);
+      const provider = createEbayProvider(config, { fetchImpl: fetch.fetchImpl });
+      const services = createServices(config, provider, createLogger(config));
+
+      const result = await createToolRegistry().invoke(
+        'ebay_get_listing',
+        { item: 'v1|407111131587|0', ...destination },
+        services,
+        { requestId: 'test', principal: 'test' },
+      );
+
+      expect(browseRequests(fetch)[0]?.headers['x-ebay-c-enduserctx']).toBe(expectedHeader);
+      expect(result).toMatchObject({
+        kind: 'listing',
+        listing: {
+          shippingAvailable: true,
+          shippingCostKnown: false,
+          shippingCostRequiresLocation: requiresLocation,
+          fulfillmentDiagnostics: {
+            destinationCountrySupplied: true,
+            destinationPostalCodeSupplied: !requiresLocation,
+            classification,
+          },
+        },
+      });
+    },
+  );
+
+  it('passes the destination to getItem and reports the shipped cost, not pickup', async () => {
+    const { client, fetch } = buildClient([
+      {
+        status: 200,
+        body: {
+          itemId: 'v1|1|0',
+          price: { value: '2.22', currency: 'USD' },
+          shippingOptions: [
+            {
+              type: 'USPS Ground Advantage',
+              shippingCostType: 'FIXED',
+              shippingCost: { value: '5.48', currency: 'USD' },
+            },
+            {
+              type: 'Local Pickup',
+              shippingCostType: 'FIXED',
+              shippingCost: { value: '0.00', currency: 'USD' },
+            },
+          ],
+        },
+      },
+    ]);
+
+    const listing = await new BrowseApiProvider(client).getListing({
+      marketplaceId: 'EBAY_US',
+      itemId: 'v1|1|0',
+      deliveryCountry: 'US',
+      deliveryPostalCode: '19406',
+    });
+
+    expect(browseRequests(fetch)[0]?.headers['x-ebay-c-enduserctx']).toBe(
+      'contextualLocation=country%3DUS%2Czip%3D19406',
+    );
+    expect(listing.shippingAvailable).toBe(true);
+    expect(listing.localPickupAvailable).toBe(true);
+    expect(listing.localPickupOnly).toBe(false);
+    expect(listing.shippingCost).toEqual({ value: 5.48, currency: 'USD' });
+    expect(listing.estimatedDeliveredTotal).toEqual({ value: 7.7, currency: 'USD' });
+  });
+
+  it('logs fulfillment diagnostics without any credential material', async () => {
+    const { client } = buildClient([{ status: 200, body: { itemId: 'v1|1|0' } }]);
+    const debug = vi.fn();
+
+    await new BrowseApiProvider(client, { debug }).getListing({
+      marketplaceId: 'EBAY_US',
+      itemId: 'v1|1|0',
+    });
+
+    expect(debug).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'ebay.fulfillment.normalised',
+        classification: 'NO_FULFILLMENT_DATA',
+      }),
+      expect.any(String),
+    );
+    expect(JSON.stringify(debug.mock.calls)).not.toMatch(/authorization|bearer|secret/i);
+  });
+});
+
+describe('buyer destination country case across the destination tools', () => {
+  const item = {
+    itemId: 'v1|407111131587|0',
+    price: { value: '10.00', currency: 'GBP' },
+    shippingOptions: [{ shippingCostType: 'CALCULATED' }],
+  };
+
+  const invoke = async (tool: string, input: Record<string, unknown>, body: unknown) => {
+    const config = testConfig({
+      EBAY_DELIVERY_COUNTRY: 'US',
+      EBAY_DELIVERY_POSTAL_CODE: '19406',
+    });
+    const fetch = createFakeFetch([tokenResponse(), { body }]);
+    const provider = createEbayProvider(config, { fetchImpl: fetch.fetchImpl });
+    const services = createServices(config, provider, createLogger(config));
+    const error = await createToolRegistry()
+      .invoke(tool, input, services, { requestId: 'test', principal: 'test' })
+      .then(
+        () => undefined,
+        (reason: unknown) => reason,
+      );
+    return { error, fetch };
+  };
+
+  const searchFilter = (fetch: ReturnType<typeof createFakeFetch>): string =>
+    new URL(browseRequests(fetch)[0]?.url ?? 'https://invalid.example').searchParams.get(
+      'filter',
+    ) ?? '';
+
+  describe.each([
+    { tool: 'ebay_get_listing', input: { item: 'v1|407111131587|0' }, body: item },
+    { tool: 'ebay_get_item_group', input: { itemGroup: '142373490668' }, body: { items: [item] } },
+    {
+      tool: 'ebay_search_listings',
+      input: { query: 'sega saturn' },
+      body: { itemSummaries: [item], total: 1 },
+    },
+  ])('$tool', ({ tool, input, body }) => {
+    it('upper-cases a lower-case country and sends no default postal code', async () => {
+      const { error, fetch } = await invoke(tool, { ...input, deliveryCountry: 'gb' }, body);
+
+      expect(error).toBeUndefined();
+      expect(browseRequests(fetch)).toHaveLength(1);
+      expect(browseRequests(fetch)[0]?.headers['x-ebay-c-enduserctx']).toBe(
+        'contextualLocation=country%3DGB',
+      );
+      expect(JSON.stringify(fetch.requests)).not.toContain('19406');
+      if (tool === 'ebay_search_listings') {
+        expect(searchFilter(fetch)).toContain('deliveryCountry:GB');
+        expect(searchFilter(fetch)).not.toContain('deliveryPostalCode');
+      }
+    });
+
+    it('upper-cases a mixed-case country and keeps the UK postcode space', async () => {
+      const { error, fetch } = await invoke(
+        tool,
+        { ...input, deliveryCountry: 'gB', deliveryPostalCode: '  SW1A 1AA  ' },
+        body,
+      );
+
+      expect(error).toBeUndefined();
+      expect(browseRequests(fetch)[0]?.headers['x-ebay-c-enduserctx']).toBe(
+        'contextualLocation=country%3DGB%2Czip%3DSW1A%201AA',
+      );
+      if (tool === 'ebay_search_listings') {
+        expect(searchFilter(fetch)).toContain('deliveryCountry:GB');
+        expect(searchFilter(fetch)).toContain('deliveryPostalCode:SW1A 1AA');
+      }
+    });
+
+    it('still rejects a blank postal code before calling eBay', async () => {
+      const { error, fetch } = await invoke(
+        tool,
+        { ...input, deliveryCountry: 'gb', deliveryPostalCode: '   ' },
+        body,
+      );
+
+      expect(error).toMatchObject({ code: 'bad_request' });
+      expect(fetch.requests).toHaveLength(0);
+    });
+  });
 });
 
 describe('buildEndUserContext', () => {
@@ -100,6 +324,12 @@ describe('buildEndUserContext', () => {
 
   it('supports a country with no postal code', () => {
     expect(buildEndUserContext({ deliveryCountry: 'GB' })).toBe('contextualLocation=country%3DGB');
+  });
+
+  it('upper-cases the delivery country without altering the postal code', () => {
+    expect(buildEndUserContext({ deliveryCountry: 'gb', deliveryPostalCode: 'SW1A 1AA' })).toBe(
+      'contextualLocation=country%3DGB%2Czip%3DSW1A%201AA',
+    );
   });
 
   it('includes the affiliate campaign id first', () => {
