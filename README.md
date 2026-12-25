@@ -18,6 +18,9 @@ This independent project is not endorsed by, affiliated with, or sponsored by eB
 
 All tools are read-only and non-consequential:
 
+[Marketplace behavior specification](docs/capability-specification.md) maps the public surface to
+its definitions, examples, evidence, and unresolved decisions.
+
 | Tool                         | Verified behavior                                                                          |
 | ---------------------------- | ------------------------------------------------------------------------------------------ |
 | `ebay_get_listing`           | Retrieves one listing by eBay URL, mobile share link, numeric ID, or Browse API ID.        |
@@ -154,7 +157,7 @@ shapes. Inputs and outputs are validated at the registry boundary.
 
 | Method | Path                                               | Authentication | Purpose                                 |
 | ------ | -------------------------------------------------- | -------------- | --------------------------------------- |
-| `GET`  | `/health`                                          | Public         | Liveness and readiness probe            |
+| `GET`  | `/health`                                          | Public         | Liveness and process readiness probe    |
 | `GET`  | `/version`                                         | Public         | Build, provider, and transport metadata |
 | `GET`  | `/openapi.json`                                    | Public         | Generated OpenAPI 3.1 document          |
 | `GET`  | `/tools`                                           | Required       | Tool catalogue and JSON Schemas         |
@@ -456,26 +459,20 @@ Root `server.json` uses the official MCP metadata schema and the canonical MCP n
 - no stable hosted MCP endpoint is claimed;
 - the server is not claimed as published in the official MCP Registry or Docker MCP catalog.
 
-The family registry already contains
-`entries/agent-tool-server-ebay.json` in `ashergarland/agent-tool-server-registry`, currently marked
-as a source-metadata mismatch. After this repository PR merges, the exact follow-up is a separate
-registry PR that:
+`npm run metadata:validate` checks this repository's pre-publication `server.json` and package
+identity against the official MCP schema. It fetches that schema unless `MCP_SCHEMA_PATH` points
+to a local copy. Passing this check does not publish the server or validate a catalog submission.
+Likewise, the synthetic deployment example is locally validated as described in the
+[deployment contract](docs/deployment-contract.md#validate-from-the-exact-platform-source); it is
+not live desired state or a direct catalog submission.
 
-1. updates that existing entry (not a new entry);
-2. adds `streamable-http` to `interfaces.transports`;
-3. removes `oauth2` from inbound `interfaces.authentication` because OAuth is used only outbound to
-   eBay, retaining `api-key` and `bearer-token`;
-4. marks `EBAY_CLIENT_ID` as non-secret and defaulted `AUTH_MODE` / `EBAY_ENVIRONMENT` as not
-   required, while keeping connector keys and the eBay client secret classified as secrets;
-5. changes provenance to `{ "kind": "server-json", "location": "server.json" }`;
-6. updates `lastVerifiedCommit` to this repository's merge commit;
-7. changes review status from `mismatch` to `reviewed` after verification and removes resolved notes;
-8. keeps all npm, container, hosted, official MCP Registry, and Docker catalog distribution claims
-   omitted; and
-9. runs `npm run catalog:generate`, `npm run verify`, and `npm run verify:online`, committing the
-   regenerated `catalog.json`.
-
-The application has no runtime dependency on the family registry.
+The separate [source catalog contribution guide](https://github.com/ashergarland/agent-tool-server-registry/blob/6fa7d51c1b4186688255905ac7ad3f08c0f377fa/CONTRIBUTING.md)
+requires a reviewed PR in that repository: edit its handwritten `catalog.json` and run its offline
+`npm run verify`. It holds broad discovery and lifecycle information, not per-server tool or
+deployment metadata. There is no per-server entries directory or catalog generation step. Its
+maintainers decide catalog lifecycle from current evidence. This catalog is distinct from the
+Platform Capability Registry, the in-process tool registry, and the official MCP Registry; none
+is a runtime dependency of this application.
 
 ## Testing and CI
 
