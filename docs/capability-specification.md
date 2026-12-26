@@ -75,7 +75,7 @@ correct the input and retry.
 `ebay_find_similar_listings` takes `item`, optional `marketplaceId`, `matchCondition` (default
 false), `sameCategoryOnly` (default true), `auctionOnly`, `buyItNowOnly`, and the same sort and
 limit defaults as search. It returns `source`, `strategy` (`epid`, `gtin`, `mpn`, or `keywords`),
-optional applied query/filter and total, `comparables`, `notes`, and `activeOnly`. It tries broader
+optional applied query/filter and `totalMatches`, `comparables`, `notes`, and `activeOnly`. It tries broader
 strategies when needed and excludes the source item. An empty result is not proof of no comparable
 items; missing condition can prevent a requested condition filter.
 
@@ -139,12 +139,14 @@ described in the [deployment contract](deployment-contract.md#validate-from-the-
 
 ## Acceptance evidence and gaps
 
-Examples are synthetic or fixture-backed observations at the revision above, not live calls:
+Examples are synthetic or fixture-backed observations at the revision above, not live calls.
+The listing example returns item ID `v1|407111131587|0`; the group example includes variation
+ID `v1|142373490668|623456789012`.
 
 | Input / context                                                                      | Observable result                                                                             | Evidence                                                                                                                                                                                  |
 | ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Listing `https://www.ebay.com/itm/407111131587` with fake provider                   | `kind: listing`, item ID `v1                                                                  | 407111131587                                                                                                                                                                              | 0`            | [Registry test](../tests/unit/registry.test.ts) |
-| Group `142373490668` with fake provider                                              | Two variations, including `v1                                                                 | 142373490668                                                                                                                                                                              | 623456789012` | [Registry test](../tests/unit/registry.test.ts) |
+| Listing `https://www.ebay.com/itm/407111131587` with fake provider                   | `kind: listing` with the item ID above                                                        | [Registry test](../tests/unit/registry.test.ts)                                                                                                                                           |
+| Group `142373490668` with fake provider                                              | Two variations, including the variation ID above                                              | [Registry test](../tests/unit/registry.test.ts)                                                                                                                                           |
 | Group `nintendo 64` or comparison with one item                                      | `bad_request`                                                                                 | [Registry test](../tests/unit/registry.test.ts)                                                                                                                                           |
 | Search `{query: "ps2"}`                                                              | Provider receives limit 20, offset 0, `bestMatch`                                             | [Registry test](../tests/unit/registry.test.ts)                                                                                                                                           |
 | Price bounds 10–50; seller `a_seller`                                                | Filter builder emits `price:[10..50],priceCurrency:USD` and `sellers:{a_seller}` respectively | [Filter tests](../tests/unit/filters.test.ts)                                                                                                                                             |

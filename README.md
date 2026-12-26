@@ -471,8 +471,8 @@ requires a reviewed PR in that repository: edit its handwritten `catalog.json` a
 `npm run verify`. It holds broad discovery and lifecycle information, not per-server tool or
 deployment metadata. There is no per-server entries directory or catalog generation step. Its
 maintainers decide catalog lifecycle from current evidence. This catalog is distinct from the
-Platform Capability Registry, the in-process tool registry, and the official MCP Registry; none
-is a runtime dependency of this application.
+Platform Capability Registry and the official MCP Registry; these external catalogs are not runtime
+dependencies of this application. The in-process tool registry is used at runtime.
 
 ## Testing and CI
 
